@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Sound Garden</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg-top: #0b0f1e;
+    --bg-bottom: #050810;
+    --panel-bg: rgba(10, 14, 28, 0.7);
+    --panel-border: rgba(255, 255, 255, 0.08);
+    --text: #e8ecf7;
+    --text-dim: #8b93ad;
+    --accent: #7ee7c7;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: radial-gradient(ellipse at 50% 20%, var(--bg-top), var(--bg-bottom));
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: var(--text);
+  }
+  #canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .hud {
+    position: fixed;
+    top: 16px;
+    left: 16px;
+    right: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    pointer-events: none;
+  }
+  .title-card {
+    pointer-events: auto;
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    backdrop-filter: blur(10px);
+    border-radius: 14px;
+    padding: 12px 18px;
+    max-width: 300px;
+  }
+  .title-card h1 {
+    margin: 0 0 4px;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .title-card p {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--text-dim);
+    line-height: 1.45;
+  }
+  .controls {
+    pointer-events: auto;
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    backdrop-filter: blur(10px);
+    border-radius: 14px;
+    padding: 14px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 190px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--text-dim);
+  }
+  .row label { white-space: nowrap; }
+  input[type="range"] {
+    -webkit-appearance: none;
+    width: 100px;
+    height: 3px;
+    background: rgba(255,255,255,0.15);
+    border-radius: 2px;
+    outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--accent);
+    cursor: pointer;
+  }
+  select {
+    background: rgba(255,255,255,0.06);
+    color: var(--text);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    padding: 4px 6px;
+    font-size: 12px;
+    outline: none;
+  }
+  button {
+    background: rgba(255,255,255,0.06);
+    color: var(--text);
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  button:hover { background: rgba(255,255,255,0.14); }
+  button.active { background: var(--accent); color: #06110d; border-color: var(--accent); }
+  .muted-hint {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 12px;
+    color: var(--text-dim);
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    padding: 6px 14px;
+    border-radius: 20px;
+    pointer-events: none;
+    opacity: 0.9;
+    transition: opacity 0.3s;
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+
+<div class="hud">
+  <div class="title-card">
+    <h1>🌱 Sound Garden</h1>
+    <p>Click anywhere to plant a note. Each seed blooms into a flower that sings on its own loop. Click a flower again to pluck it away.</p>
+  </div>
+  <div class="controls">
+    <div class="row">
+      <label for="volume">Volume</label>
+      <input type="range" id="volume" min="0" max="1" step="0.01" value="0.7" />
+    </div>
+    <div class="row">
+      <label for="reverb">Reverb</label>
+      <input type="range" id="reverb" min="0" max="1" step="0.01" value="0.35" />
+    </div>
+    <div class="row">
+      <label for="scale">Scale</label>
+      <select id="scale">
+        <option value="pentaMinor">Pentatonic minor</option>
+        <option value="pentaMajor">Pentatonic major</option>
+        <option value="wholeTone">Whole tone</option>
+        <option value="dorian">Dorian</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="drone">Drone</label>
+      <button id="drone">Off</button>
+    </div>
+    <div class="row">
+      <label for="clear">Garden</label>
+      <button id="clear">Clear all</button>
+    </div>
+  </div>
+</div>
+
+<div class="muted-hint" id="hint">click to plant your first seed 🌸</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('canvas');
+  const ctx2d = canvas.getContext('2d');
+  const hint = document.getElementById('hint');
+  let W, H, DPR;
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx2d.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- Audio setup ----------
+  let audioCtx = null;
+  let masterGain, dryGain, wetGain, convolver, droneGain, droneOsc1, droneOsc2;
+
+  function buildImpulseResponse(ac, seconds = 3.2, decay = 3.2) {
+    const rate = ac.sampleRate;
+    const length = rate * seconds;
+    const impulse = ac.createBuffer(2, length, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < length; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decay);
+      }
+    }
+    return impulse;
+  }
+
+  function initAudio() {
+    if (audioCtx) return;
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = parseFloat(volumeSlider.value);
+    masterGain.connect(audioCtx.destination);
+
+    dryGain = audioCtx.createGain();
+    dryGain.gain.value = 1;
+    dryGain.connect(masterGain);
+
+    wetGain = audioCtx.createGain();
+    wetGain.gain.value = parseFloat(reverbSlider.value);
+    convolver = audioCtx.createConvolver();
+    convolver.buffer = buildImpulseResponse(audioCtx);
+    convolver.connect(wetGain);
+    wetGain.connect(masterGain);
+
+    droneGain = audioCtx.createGain();
+    droneGain.gain.value = 0;
+    droneGain.connect(masterGain);
+  }
+
+  function voiceBus() {
+    // returns an input node that feeds both dry and wet paths
+    const bus = audioCtx.createGain();
+    bus.gain.value = 1;
+    bus.connect(dryGain);
+    bus.connect(convolver);
+    return bus;
+  }
+
+  function playNote(freq, pan, waveform, velocity = 1) {
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    osc.type = waveform;
+    osc.frequency.value = freq;
+
+    const env = audioCtx.createGain();
+    env.gain.setValueAtTime(0, now);
+    env.gain.linearRampToValueAtTime(0.35 * velocity, now + 0.02);
+    env.gain.exponentialRampToValueAtTime(0.001, now + 1.8);
+
+    const panner = audioCtx.createStereoPanner();
+    panner.pan.value = pan;
+
+    const bus = voiceBus();
+    osc.connect(env);
+    env.connect(panner);
+    panner.connect(bus);
+
+    osc.start(now);
+    osc.stop(now + 2.0);
+  }
+
+  function setDrone(on) {
+    if (!audioCtx) return;
+    if (on && !droneOsc1) {
+      droneOsc1 = audioCtx.createOscillator();
+      droneOsc2 = audioCtx.createOscillator();
+      droneOsc1.type = 'sine';
+      droneOsc2.type = 'sine';
+      droneOsc1.frequency.value = 65.4; // C2
+      droneOsc2.frequency.value = 98.0; // G2
+      const detune = audioCtx.createGain();
+      detune.gain.value = 1;
+      droneOsc1.connect(droneGain);
+      droneOsc2.connect(droneGain);
+      droneOsc1.start();
+      droneOsc2.start();
+      droneGain.gain.setTargetAtTime(0.12, audioCtx.currentTime, 1.2);
+    } else if (!on && droneGain) {
+      droneGain.gain.setTargetAtTime(0, audioCtx.currentTime, 1.2);
+    }
+  }
+
+  // ---------- Scales ----------
+  const SCALES = {
+    pentaMinor: [0, 3, 5, 7, 10],
+    pentaMajor: [0, 2, 4, 7, 9],
+    wholeTone: [0, 2, 4, 6, 8, 10],
+    dorian: [0, 2, 3, 5, 7, 9, 10],
+  };
+  const ROOT_MIDI = 48; // C3
+
+  function buildFrequencyLadder(scaleName, octaves = 3) {
+    const intervals = SCALES[scaleName];
+    const notes = [];
+    for (let o = 0; o < octaves; o++) {
+      for (const iv of intervals) {
+        const midi = ROOT_MIDI + iv + o * 12;
+        notes.push(440 * Math.pow(2, (midi - 69) / 12));
+      }
+    }
+    return notes; // low -> high
+  }
+
+  let currentScale = document.getElementById('scale').value;
+  let freqLadder = buildFrequencyLadder(currentScale);
+
+  function freqForY(y) {
+    const t = 1 - Math.min(Math.max(y / H, 0), 1); // top = high pitch
+    const idx = Math.min(freqLadder.length - 1, Math.floor(t * freqLadder.length));
+    return freqLadder[idx];
+  }
+
+  function hueForY(y) {
+    const t = 1 - Math.min(Math.max(y / H, 0), 1);
+    return 260 - t * 220; // violet(low) -> green/teal(high)
+  }
+
+  // ---------- Garden nodes ----------
+  let nodes = [];
+  let idCounter = 1;
+  const WAVEFORMS = ['sine', 'triangle', 'sine', 'sine'];
+
+  function periodForX(x) {
+    const t = Math.min(Math.max(x / W, 0), 1);
+    return 0.6 + t * 3.2; // seconds
+  }
+
+  function panForX(x) {
+    const t = Math.min(Math.max(x / W, 0), 1);
+    return t * 2 - 1;
+  }
+
+  function scheduleNode(node) {
+    if (node.timer) clearInterval(node.timer);
+    node.timer = setInterval(() => triggerNode(node), node.period * 1000);
+  }
+
+  function triggerNode(node) {
+    node.pulse = 1;
+    playNote(node.freq, node.pan, node.waveform, 0.85);
+    spawnParticles(node);
+  }
+
+  function addNode(x, y, silent = false) {
+    const node = {
+      id: idCounter++,
+      x, y,
+      freq: freqForY(y),
+      period: periodForX(x),
+      pan: panForX(x),
+      hue: hueForY(y),
+      waveform: WAVEFORMS[Math.floor(Math.random() * WAVEFORMS.length)],
+      pulse: 0,
+      petals: 5 + Math.floor(Math.random() * 3),
+      rot: Math.random() * Math.PI * 2,
+      born: performance.now(),
+    };
+    nodes.push(node);
+    scheduleNode(node);
+    if (!silent) {
+      triggerNode(node);
+      hint.style.opacity = '0';
+    }
+    saveGarden();
+    return node;
+  }
+
+  function removeNode(node) {
+    if (node.timer) clearInterval(node.timer);
+    nodes = nodes.filter(n => n !== node);
+    saveGarden();
+  }
+
+  function hitTest(x, y) {
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const n = nodes[i];
+      const d = Math.hypot(n.x - x, n.y - y);
+      if (d < 26) return n;
+    }
+    return null;
+  }
+
+  function saveGarden() {
+    try {
+      const data = nodes.map(n => ({ x: n.x / W, y: n.y / H, waveform: n.waveform, petals: n.petals }));
+      localStorage.setItem('sound-garden-nodes', JSON.stringify(data));
+    } catch (e) {}
+  }
+
+  function loadGarden() {
+    try {
+      const raw = localStorage.getItem('sound-garden-nodes');
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      data.forEach((d, i) => {
+        setTimeout(() => {
+          const node = addNode(d.x * W, d.y * H, true);
+          node.waveform = d.waveform || node.waveform;
+          node.petals = d.petals || node.petals;
+        }, i * 120);
+      });
+      if (data.length) hint.style.opacity = '0';
+    } catch (e) {}
+  }
+
+  // ---------- Particles ----------
+  let particles = [];
+  function spawnParticles(node) {
+    const count = 10 + Math.floor(Math.random() * 6);
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.4 + Math.random() * 1.1;
+      particles.push({
+        x: node.x, y: node.y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 0.6,
+        life: 1,
+        decay: 0.006 + Math.random() * 0.01,
+        hue: node.hue + (Math.random() * 20 - 10),
+        size: 1.5 + Math.random() * 2.2,
+      });
+    }
+  }
+
+  function updateParticles() {
+    particles.forEach(p => {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.002; // gentle gravity
+      p.vx *= 0.99;
+      p.life -= p.decay;
+    });
+    particles = particles.filter(p => p.life > 0);
+  }
+
+  function drawParticles() {
+    particles.forEach(p => {
+      ctx2d.beginPath();
+      ctx2d.fillStyle = `hsla(${p.hue}, 85%, 70%, ${p.life * 0.8})`;
+      ctx2d.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+      ctx2d.fill();
+    });
+  }
+
+  // ---------- Rendering ----------
+  function drawBackground() {
+    ctx2d.clearRect(0, 0, W, H);
+  }
+
+  function drawFlower(node) {
+    node.pulse *= 0.93;
+    const scale = 1 + node.pulse * 0.5;
+    const baseR = 9;
+    const r = baseR * scale;
+    const petalLen = r * 1.9;
+
+    ctx2d.save();
+    ctx2d.translate(node.x, node.y);
+    ctx2d.rotate(node.rot + performance.now() * 0.00005 * (node.id % 5 === 0 ? -1 : 1));
+
+    for (let i = 0; i < node.petals; i++) {
+      const a = (Math.PI * 2 * i) / node.petals;
+      ctx2d.save();
+      ctx2d.rotate(a);
+      const grad = ctx2d.createRadialGradient(0, 0, 0, 0, petalLen, petalLen);
+      grad.addColorStop(0, `hsla(${node.hue}, 90%, 70%, 0.9)`);
+      grad.addColorStop(1, `hsla(${node.hue}, 90%, 55%, 0)`);
+      ctx2d.fillStyle = grad;
+      ctx2d.beginPath();
+      ctx2d.ellipse(0, petalLen * 0.5, r * 0.55, petalLen * 0.55, 0, 0, Math.PI * 2);
+      ctx2d.fill();
+      ctx2d.restore();
+    }
+
+    const coreGlow = ctx2d.createRadialGradient(0, 0, 0, 0, 0, r * 1.4);
+    coreGlow.addColorStop(0, `hsla(${node.hue}, 100%, 85%, ${0.9})`);
+    coreGlow.addColorStop(1, `hsla(${node.hue}, 100%, 70%, 0)`);
+    ctx2d.fillStyle = coreGlow;
+    ctx2d.beginPath();
+    ctx2d.arc(0, 0, r * 1.4, 0, Math.PI * 2);
+    ctx2d.fill();
+
+    ctx2d.fillStyle = `hsl(${node.hue}, 95%, 80%)`;
+    ctx2d.beginPath();
+    ctx2d.arc(0, 0, r * 0.45, 0, Math.PI * 2);
+    ctx2d.fill();
+
+    ctx2d.restore();
+  }
+
+  function drawStem(node) {
+    ctx2d.strokeStyle = `hsla(${node.hue}, 40%, 40%, 0.35)`;
+    ctx2d.lineWidth = 2;
+    ctx2d.beginPath();
+    ctx2d.moveTo(node.x, node.y);
+    ctx2d.lineTo(node.x, Math.min(H, node.y + 40));
+    ctx2d.stroke();
+  }
+
+  function loop() {
+    drawBackground();
+    nodes.forEach(drawStem);
+    nodes.forEach(drawFlower);
+    updateParticles();
+    drawParticles();
+    requestAnimationFrame(loop);
+  }
+  loop();
+
+  // ---------- Input ----------
+  function localCoords(evt) {
+    const rect = canvas.getBoundingClientRect();
+    const point = evt.touches ? evt.touches[0] : evt;
+    return { x: point.clientX - rect.left, y: point.clientY - rect.top };
+  }
+
+  function handlePress(evt) {
+    initAudio();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const { x, y } = localCoords(evt);
+    const hit = hitTest(x, y);
+    if (hit) {
+      removeNode(hit);
+    } else {
+      addNode(x, y);
+    }
+  }
+
+  canvas.addEventListener('mousedown', handlePress);
+  canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handlePress(e); }, { passive: false });
+
+  // ---------- Controls ----------
+  const volumeSlider = document.getElementById('volume');
+  const reverbSlider = document.getElementById('reverb');
+  const scaleSelect = document.getElementById('scale');
+  const droneBtn = document.getElementById('drone');
+  const clearBtn = document.getElementById('clear');
+
+  volumeSlider.addEventListener('input', () => {
+    if (masterGain) masterGain.gain.setTargetAtTime(parseFloat(volumeSlider.value), audioCtx.currentTime, 0.05);
+  });
+  reverbSlider.addEventListener('input', () => {
+    if (wetGain) wetGain.gain.setTargetAtTime(parseFloat(reverbSlider.value), audioCtx.currentTime, 0.05);
+  });
+  scaleSelect.addEventListener('change', () => {
+    currentScale = scaleSelect.value;
+    freqLadder = buildFrequencyLadder(currentScale);
+    nodes.forEach(n => { n.freq = freqForY(n.y); });
+  });
+  let droneOn = false;
+  droneBtn.addEventListener('click', () => {
+    initAudio();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    droneOn = !droneOn;
+    setDrone(droneOn);
+    droneBtn.textContent = droneOn ? 'On' : 'Off';
+    droneBtn.classList.toggle('active', droneOn);
+  });
+  clearBtn.addEventListener('click', () => {
+    nodes.forEach(n => { if (n.timer) clearInterval(n.timer); });
+    nodes = [];
+    saveGarden();
+  });
+
+  setTimeout(() => { if (nodes.length === 0) loadGarden(); }, 50);
+})();
+</script>
+</body>
+</html>
